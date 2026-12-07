@@ -117,7 +117,10 @@ SIMPLE_JWT = {
 }
 
 # Frontend sites allowed to call the API (add the Vercel URL in backend/.env).
-CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+CORS_ALLOWED_ORIGINS = env_list(
+    "CORS_ALLOWED_ORIGINS",
+    "https://dojo2-0-front.vercel.app,http://localhost:5173,http://127.0.0.1:5173",
+)
 # Lets the frontend read the file name of Excel/PDF downloads.
 CORS_EXPOSE_HEADERS = ["Content-Disposition"]
 
