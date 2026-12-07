@@ -1,0 +1,15 @@
+asgiref==3.12.1
+charset-normalizer==3.5.3
+Django==5.2.19
+django-cors-headers==4.9.0
+djangorestframework==3.18.3
+djangorestframework_simplejwt==5.5.1
+et_xmlfile==2.0.0
+openpyxl==3.1.5
+pillow==12.3.0
+PyJWT==2.15.1
+python-dotenv==1.2.4
+reportlab==5.1.0
+sqlparse==0.6.1
+typing_extensions==4.16.0
+tzdata==2026.6
