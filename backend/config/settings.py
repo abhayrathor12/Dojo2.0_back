@@ -124,6 +124,9 @@ CORS_ALLOWED_ORIGINS = env_list(
 # Lets the frontend read the file name of Excel/PDF downloads.
 CORS_EXPOSE_HEADERS = ["Content-Disposition"]
 
+# Admin sidebar "Open as > Employee" signs in as this employee (email only, no password).
+OPEN_AS_EMPLOYEE_EMAIL = os.getenv("OPEN_AS_EMPLOYEE_EMAIL", "").strip()
+
 X_FRAME_OPTIONS = "SAMEORIGIN"
 # Media files may be shown in an iframe (PDF fallback viewer) by these frontend sites.
 MEDIA_FRAME_ANCESTORS = CORS_ALLOWED_ORIGINS

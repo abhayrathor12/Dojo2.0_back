@@ -31,10 +31,12 @@ class UserSerializer(serializers.ModelSerializer):
         return obj.photo.url if obj.photo else None
 
 
-class SignupSerializer(serializers.ModelSerializer):
+class CreateEmployeeSerializer(serializers.ModelSerializer):
+    """Admin or supervisor creates an employee account (public sign-up is closed)."""
+
     password = serializers.CharField(write_only=True, style={"input_type": "password"})
     confirm_password = serializers.CharField(write_only=True, style={"input_type": "password"})
-    photo = serializers.ImageField(required=True)
+    photo = serializers.ImageField(required=False, allow_null=True)
     # Declared explicitly so spaces/dashes are normalised before validation.
     id_type = serializers.ChoiceField(choices=User.IdType.choices)
     id_number = serializers.CharField(max_length=20, write_only=True)
@@ -48,6 +50,8 @@ class SignupSerializer(serializers.ModelSerializer):
             "id_type", "id_number", "address", "state", "pincode", "photo", "password", "confirm_password",
         ]
         extra_kwargs = {
+            # Our validate_email gives the friendlier duplicate message.
+            "email": {"validators": []},
             "first_name": {"required": True, "allow_blank": False},
             "last_name": {"required": True, "allow_blank": False},
             "mobile": {"required": True, "allow_blank": False},
@@ -74,7 +78,7 @@ class SignupSerializer(serializers.ModelSerializer):
         return value
 
     def validate_photo(self, value):
-        if value.size > MAX_PHOTO_BYTES:
+        if value and value.size > MAX_PHOTO_BYTES:
             raise serializers.ValidationError("Photo must be smaller than 3 MB.")
         return value
 
@@ -97,7 +101,7 @@ class SignupSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         password = validated_data.pop("password")
-        # Public signup always creates an L0 employee.
+        # Always a new L0 employee, whatever extra fields are sent.
         return User.objects.create_user(
             password=password,
             role=User.Role.EMPLOYEE,

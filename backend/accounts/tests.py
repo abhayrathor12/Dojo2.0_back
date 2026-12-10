@@ -11,6 +11,7 @@ from accounts.models import User
 from training.models import TrainingModule
 
 TEMP_MEDIA = tempfile.mkdtemp()
+CREATE_URL = "/api/auth/employees/"
 
 
 def make_photo(name="me.png"):
@@ -19,7 +20,7 @@ def make_photo(name="me.png"):
     return SimpleUploadedFile(name, buf.getvalue(), content_type="image/png")
 
 
-def signup_payload(**over):
+def employee_payload(**over):
     data = {
         "first_name": "Ravi", "last_name": "Kumar", "mobile": "9876543210",
         "email": "Ravi@Example.com", "father_name": "Suresh Kumar",
@@ -34,13 +35,19 @@ def signup_payload(**over):
 
 @override_settings(MEDIA_ROOT=TEMP_MEDIA)
 class AuthTests(APITestCase):
+    def setUp(self):
+        # Only admins and supervisors can add employees.
+        self.staff = User.objects.create_user(email="staff@x.com", password="Strong#Pass91", first_name="Staff",
+                                              role=User.Role.SUPERVISOR)
+        self.client.force_authenticate(self.staff)
+
     @classmethod
     def tearDownClass(cls):
         super().tearDownClass()
         shutil.rmtree(TEMP_MEDIA, ignore_errors=True)
 
-    def test_signup_creates_l0_employee(self):
-        res = self.client.post("/api/auth/signup/", signup_payload(), format="multipart")
+    def test_supervisor_creates_l0_employee(self):
+        res = self.client.post(CREATE_URL, employee_payload(), format="multipart")
         self.assertEqual(res.status_code, 201, res.data)
         user = User.objects.get(email="ravi@example.com")
         self.assertEqual(user.role, User.Role.EMPLOYEE)
@@ -49,32 +56,34 @@ class AuthTests(APITestCase):
         self.assertEqual(res.data["user"]["id_number"], "XXXX-XXXX-9012")
         self.assertEqual((user.id_type, user.state, user.pincode), ("AADHAAR", "Maharashtra", "411001"))
 
-    def test_signup_cannot_escalate_role_or_level(self):
-        res = self.client.post("/api/auth/signup/", signup_payload(role="ADMIN", level="L4"),
+    def test_cannot_create_admin_or_higher_level(self):
+        res = self.client.post(CREATE_URL, employee_payload(role="ADMIN", level="L4"),
                                format="multipart")
         self.assertEqual(res.status_code, 201)
         user = User.objects.get(email="ravi@example.com")
         self.assertEqual((user.role, user.level), (User.Role.EMPLOYEE, "L0"))
 
-    def test_signup_validation(self):
-        res = self.client.post("/api/auth/signup/",
-                               signup_payload(pincode="12", state="Atlantis", mobile="12345",
-                                              confirm_password="nope", photo=""),
+    def test_create_validation(self):
+        res = self.client.post(CREATE_URL,
+                               employee_payload(pincode="12", state="Atlantis", mobile="12345",
+                                              confirm_password="nope", photo="", first_name=""),
                                format="multipart")
         self.assertEqual(res.status_code, 400)
-        for field in ("pincode", "state", "mobile", "photo"):
+        self.assertNotIn("photo", res.data)  # photo is optional
+        for field in ("pincode", "state", "mobile", "first_name"):
             self.assertIn(field, res.data)
 
     def test_duplicate_email_and_aadhaar_rejected(self):
-        self.client.post("/api/auth/signup/", signup_payload(), format="multipart")
-        res = self.client.post("/api/auth/signup/", signup_payload(), format="multipart")
+        self.client.post(CREATE_URL, employee_payload(), format="multipart")
+        res = self.client.post(CREATE_URL, employee_payload(), format="multipart")
         self.assertEqual(res.status_code, 400)
         self.assertIn("email", res.data)
-        res = self.client.post("/api/auth/signup/", signup_payload(email="other@example.com"), format="multipart")
+        res = self.client.post(CREATE_URL, employee_payload(email="other@example.com"), format="multipart")
         self.assertIn("id_number", res.data)
 
     def test_login_returns_tokens_and_user(self):
-        self.client.post("/api/auth/signup/", signup_payload(), format="multipart")
+        self.client.post(CREATE_URL, employee_payload(), format="multipart")
+        self.client.force_authenticate(None)
         res = self.client.post("/api/auth/login/",
                                {"email": " RAVI@example.com ", "password": "Strong#Pass91"})
         self.assertEqual(res.status_code, 200, res.data)
@@ -84,6 +93,30 @@ class AuthTests(APITestCase):
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.data['access']}")
         me = self.client.get("/api/auth/me/")
         self.assertEqual(me.data["email"], "ravi@example.com")
+
+    def test_admin_creates_employee_without_photo(self):
+        admin = User.objects.create_user(email="adm@x.com", password="x", first_name="A", role=User.Role.ADMIN)
+        self.client.force_authenticate(admin)
+        payload = employee_payload()
+        payload.pop("photo")
+        res = self.client.post(CREATE_URL, payload, format="multipart")
+        self.assertEqual(res.status_code, 201, res.data)
+        user = User.objects.get(email="ravi@example.com")
+        self.assertFalse(user.photo)
+        self.assertEqual(res.data["user"]["employee_id"], user.employee_id)
+        self.assertTrue(user.employee_id.startswith("EMP"))
+
+    def test_only_admin_or_supervisor_can_create(self):
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.post(CREATE_URL, employee_payload(), format="multipart").status_code, 401)
+        emp = User.objects.create_user(email="emp@x.com", password="x", first_name="E")
+        self.client.force_authenticate(emp)
+        self.assertEqual(self.client.post(CREATE_URL, employee_payload(), format="multipart").status_code, 403)
+        self.assertFalse(User.objects.filter(email="ravi@example.com").exists())
+
+    def test_public_signup_is_closed(self):
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.post("/api/auth/signup/", employee_payload(), format="multipart").status_code, 404)
 
     def test_inactive_user_cannot_login(self):
         User.objects.create_user(email="sup@x.com", password="Strong#Pass91", first_name="S",
@@ -123,12 +156,18 @@ class AuthTests(APITestCase):
 
 @override_settings(MEDIA_ROOT=TEMP_MEDIA)
 class IdProofTests(APITestCase):
+    def setUp(self):
+        # Only admins and supervisors can add employees.
+        self.staff = User.objects.create_user(email="staff@x.com", password="Strong#Pass91", first_name="Staff",
+                                              role=User.Role.SUPERVISOR)
+        self.client.force_authenticate(self.staff)
+
     def test_bad_aadhaar_rejected(self):
-        res = self.client.post("/api/auth/signup/", signup_payload(id_number="1234"), format="multipart")
+        res = self.client.post(CREATE_URL, employee_payload(id_number="1234"), format="multipart")
         self.assertIn("id_number", res.data)
 
-    def test_pan_signup_normalised_and_masked(self):
-        res = self.client.post("/api/auth/signup/", signup_payload(id_type="PAN", id_number="abcde1234f"), format="multipart")
+    def test_pan_normalised_and_masked(self):
+        res = self.client.post(CREATE_URL, employee_payload(id_type="PAN", id_number="abcde1234f"), format="multipart")
         self.assertEqual(res.status_code, 201, res.data)
         user = User.objects.get(email="ravi@example.com")
         self.assertEqual((user.id_type, user.pan, user.aadhaar), ("PAN", "ABCDE1234F", None))
@@ -136,15 +175,15 @@ class IdProofTests(APITestCase):
         self.assertEqual(res.data["user"]["id_type_label"], "PAN card")
 
     def test_invalid_and_duplicate_pan(self):
-        bad = self.client.post("/api/auth/signup/", signup_payload(id_type="PAN", id_number="1234567890"), format="multipart")
+        bad = self.client.post(CREATE_URL, employee_payload(id_type="PAN", id_number="1234567890"), format="multipart")
         self.assertIn("id_number", bad.data)
-        self.client.post("/api/auth/signup/", signup_payload(id_type="PAN", id_number="ABCDE1234F"), format="multipart")
-        dup = self.client.post("/api/auth/signup/", signup_payload(email="x@y.com", id_type="PAN", id_number="ABCDE1234F"),
+        self.client.post(CREATE_URL, employee_payload(id_type="PAN", id_number="ABCDE1234F"), format="multipart")
+        dup = self.client.post(CREATE_URL, employee_payload(email="x@y.com", id_type="PAN", id_number="ABCDE1234F"),
                                format="multipart")
         self.assertIn("id_number", dup.data)
 
     def test_id_type_required(self):
-        res = self.client.post("/api/auth/signup/", signup_payload(id_type="VOTER"), format="multipart")
+        res = self.client.post(CREATE_URL, employee_payload(id_type="VOTER"), format="multipart")
         self.assertIn("id_type", res.data)
 
 
@@ -199,3 +238,42 @@ class EmployeeIdTests(TestCase):
         c.save()
         c.refresh_from_db()
         self.assertEqual(c.employee_id, "EMP010")
+
+
+class OpenAsEmployeeTests(APITestCase):
+    URL = "/api/admin/open-as-employee/"
+
+    def setUp(self):
+        self.admin = User.objects.create_user(email="adm@x.com", password="x", first_name="A", role=User.Role.ADMIN)
+        self.emp = User.objects.create_user(email="Real.Emp@x.com", password="Secret#9911", first_name="Real")
+
+    @override_settings(OPEN_AS_EMPLOYEE_EMAIL="real.emp@x.com")
+    def test_admin_gets_employee_session(self):
+        self.client.force_authenticate(self.admin)
+        res = self.client.post(self.URL)
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["user"]["email"], self.emp.email)
+        # the issued token really is the employee's
+        self.client.force_authenticate(None)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.data['access']}")
+        me = self.client.get("/api/auth/me/")
+        self.assertEqual((me.data["email"], me.data["role"]), (self.emp.email, "EMPLOYEE"))
+
+    @override_settings(OPEN_AS_EMPLOYEE_EMAIL="real.emp@x.com")
+    def test_only_admin(self):
+        sup = User.objects.create_user(email="s@x.com", password="x", first_name="S", role=User.Role.SUPERVISOR)
+        for u in (sup, self.emp):
+            self.client.force_authenticate(u)
+            self.assertEqual(self.client.post(self.URL).status_code, 403)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.post(self.URL).status_code, 401)
+
+    def test_not_configured_or_missing(self):
+        self.client.force_authenticate(self.admin)
+        with self.settings(OPEN_AS_EMPLOYEE_EMAIL=""):
+            self.assertEqual(self.client.post(self.URL).status_code, 400)
+        with self.settings(OPEN_AS_EMPLOYEE_EMAIL="nobody@x.com"):
+            self.assertEqual(self.client.post(self.URL).status_code, 404)
+        # an admin/supervisor email is never accepted, only employees
+        with self.settings(OPEN_AS_EMPLOYEE_EMAIL="adm@x.com"):
+            self.assertEqual(self.client.post(self.URL).status_code, 404)

@@ -1,14 +1,15 @@
 from rest_framework import generics, status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+from .permissions import IsAdminOrSupervisor
 from .serializers import (
     ChangePasswordSerializer,
+    CreateEmployeeSerializer,
     LoginSerializer,
-    SignupSerializer,
     UserSerializer,
 )
 
@@ -17,10 +18,10 @@ class LoginView(TokenObtainPairView):
     serializer_class = LoginSerializer
 
 
-class SignupView(generics.CreateAPIView):
-    permission_classes = [AllowAny]
-    authentication_classes = []
-    serializer_class = SignupSerializer
+class CreateEmployeeView(generics.CreateAPIView):
+    """Admins and supervisors add employees; there is no public sign-up."""
+    permission_classes = [IsAdminOrSupervisor]
+    serializer_class = CreateEmployeeSerializer
     parser_classes = [MultiPartParser, FormParser]
 
     def create(self, request, *args, **kwargs):
@@ -29,7 +30,7 @@ class SignupView(generics.CreateAPIView):
         user = serializer.save()
         return Response(
             {
-                "detail": "Account created. You can now sign in.",
+                "detail": f"Employee {user.employee_id} created.",
                 "user": UserSerializer(user, context={"request": request}).data,
             },
             status=status.HTTP_201_CREATED,

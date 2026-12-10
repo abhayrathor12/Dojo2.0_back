@@ -1,5 +1,7 @@
 from datetime import timedelta
 
+from django.conf import settings
+
 from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.utils import timezone
@@ -22,7 +24,7 @@ from .admin_serializers import (
 )
 from .models import User
 from .permissions import IsAdmin
-from .serializers import UserSerializer
+from .serializers import LoginSerializer, UserSerializer
 
 
 DOJO = "ADVANCE_DOJO"  # "level" filter value: employees who completed Advance Dojo
@@ -244,4 +246,28 @@ class AdminStatsView(APIView):
             "review_outcomes": {k: outcomes.get(k, 0) for k in TestAttempt.Review.values},
             "completions": module_rows,
             "recent_employees": UserSerializer(recent, many=True, context={"request": request}).data,
+        })
+
+
+class OpenAsEmployeeView(APIView):
+    """Admin's "Open as > Employee": sign in as the employee named in OPEN_AS_EMPLOYEE_EMAIL.
+
+    No password is stored anywhere - the admin is already authenticated, so we issue
+    that employee's tokens directly. The frontend keeps the admin's own tokens aside
+    for "Back to admin".
+    """
+    permission_classes = [IsAdmin]
+
+    def post(self, request):
+        email = settings.OPEN_AS_EMPLOYEE_EMAIL
+        if not email:
+            return Response({"detail": "No employee is set for \"Open as Employee\". Set OPEN_AS_EMPLOYEE_EMAIL in backend/.env."}, status=400)
+        emp = User.objects.filter(email__iexact=email, role=User.Role.EMPLOYEE, is_active=True).first()
+        if not emp:
+            return Response({"detail": f"No active employee with email {email} was found."}, status=404)
+        refresh = LoginSerializer.get_token(emp)
+        return Response({
+            "access": str(refresh.access_token),
+            "refresh": str(refresh),
+            "user": UserSerializer(emp, context={"request": request}).data,
         })
